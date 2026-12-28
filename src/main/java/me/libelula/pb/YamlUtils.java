@@ -18,7 +18,7 @@
  */
 package me.libelula.pb;
 
-import com.sk89q.worldedit.BlockVector;
+import com.sk89q.worldedit.math.BlockVector3;
 import org.bukkit.Location;
 import org.bukkit.Server;
 import org.bukkit.World;
@@ -41,7 +41,7 @@ public class YamlUtils {
         return result;
     }
 
-    public static ConfigurationSection getSection(BlockVector bv) {
+    public static ConfigurationSection getSection(BlockVector3 bv) {
         ConfigurationSection result
                 = new YamlConfiguration().createSection("blockVector");
         result.set("x", bv.getBlockX());
@@ -61,10 +61,10 @@ public class YamlUtils {
         return loc;
     }
 
-    public static BlockVector getBlockVector(ConfigurationSection cs) {
-        BlockVector bv = null;
+    public static BlockVector3 getBlockVector(ConfigurationSection cs) {
+        BlockVector3 bv = null;
         if (cs != null) {
-            bv = new BlockVector(cs.getInt("x"), cs.getInt("y"), cs.getInt("z"));
+            bv = BlockVector3.at(cs.getInt("x"), cs.getInt("y"), cs.getInt("z"));
         }
         return bv;
     }

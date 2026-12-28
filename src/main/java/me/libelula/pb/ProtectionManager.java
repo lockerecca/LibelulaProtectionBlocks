@@ -1,7 +1,7 @@
 /*
  *            This file is part of  LibelulaProtectionBlocks.
  *
- *   LibelulaProtectionBlocks is free software: you can redistribute it and/or 
+ *   LibelulaProtectionBlocks is free software: you can redistribute it and/or
  *  modify it under the terms of the GNU General Public License as published by
  *  the Free Software Foundation, either version 3 of the License, or
  *  (at your option) any later version.
@@ -12,13 +12,12 @@
  *  GNU General Public License for more details.
  *
  *  You should have received a copy of the GNU General Public License
- *  along with  LibelulaProtectionBlocks. 
+ *  along with  LibelulaProtectionBlocks.
  *  If not, see <http://www.gnu.org/licenses/>.
- * 
+ *
  */
 package me.libelula.pb;
 
-import com.sk89q.worldguard.protection.flags.DefaultFlag;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -30,12 +29,15 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.locks.ReentrantLock;
+
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.OfflinePlayer;
+import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.InvalidConfigurationException;
@@ -43,28 +45,33 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.material.MaterialData;
 
+import com.sk89q.worldguard.protection.flags.Flags;
+
 /**
- *
  * @author Diego D'Onofrio <ddonofrio@member.fsf.org>
  */
 public class ProtectionManager {
 
-    private class LocationComparator implements Comparator<Location> {
-
+    private static class LocationComparator implements Comparator<Location> {
         @Override
         public int compare(Location o1, Location o2) {
             int resp;
-            resp = o1.getWorld().getUID().compareTo(o2.getWorld().getUID());
-            if (resp == 0) {
-                resp = o1.getBlockX() - o2.getBlockX();
+            if (o1.getWorld() == null || o2.getWorld() == null) {
+                resp = 1;
+            } else {
+                resp = o1.getWorld().getUID().compareTo(o2.getWorld().getUID());
                 if (resp == 0) {
-                    resp = o1.getBlockY() - o2.getBlockY();
+                    resp = o1.getBlockX() - o2.getBlockX();
                     if (resp == 0) {
-                        resp = o1.getBlockZ() - o2.getBlockZ();
+                        resp = o1.getBlockY() - o2.getBlockY();
+                        if (resp == 0) {
+                            resp = o1.getBlockZ() - o2.getBlockZ();
+                        }
                     }
                 }
             }
@@ -72,7 +79,7 @@ public class ProtectionManager {
         }
     }
 
-    private final Main plugin;
+    private final LibelulaProtectionBlocks plugin;
     private final TextManager tm;
     private final TreeSet<Material> materialsCache;
     private final TreeMap<UUID, ProtectionBlock> uuidsCache;
@@ -82,15 +89,17 @@ public class ProtectionManager {
     private final ReentrantLock _pb_mutex;
     private final ItemStack air;
     private final TreeMap<String, Integer> permissions;
-    private final TreeSet<Material> fenceReplaces;
     private final File pbFile;
     private final TreeSet<String> configurableFlags;
+    /** Solo se guarda si la carga termino bien: guardar antes escribiria la lista vacia encima de la buena. */
+    private volatile boolean cargado = false;
+    /** Piedras que no se han podido cargar (mundo que ya no esta, bloque desconocido...): se devuelven tal cual al guardar. */
+    private final java.util.Map<String, ConfigurationSection> sinCargar = new java.util.LinkedHashMap<>();
 
-    public ProtectionManager(Main plugin) {
+    public ProtectionManager(LibelulaProtectionBlocks plugin) {
         this.plugin = plugin;
-        tm = plugin.tm;
+        tm = plugin.getTextManager();
         materialsCache = new TreeSet<>();
-        fenceReplaces = new TreeSet<>();
         createdBlocks = new TreeSet<>();
         placedBlocks = new TreeMap<>(new LocationComparator());
         playersBlocks = new TreeMap<>();
@@ -106,24 +115,7 @@ public class ProtectionManager {
         load();
     }
 
-    public void addFenceFlag(Player player) {
-        ItemStack itemInHand = player.getItemInHand();
-        ProtectionBlock pb = getPB(itemInHand);
-        if (pb != null) {
-            if (pb.hasFence()) {
-                plugin.sendMessage(player,
-                        ChatColor.RED + tm.getText("already_fence"));
-            } else {
-                pb.setFence(true);
-                player.setItemInHand(pb.getItemStack());
-            }
-        } else {
-            plugin.sendMessage(player, ChatColor.RED + tm.getText("block_not_pb"));
-        }
-    }
-
-    public boolean createProtectionBlock(Player player,
-            int maxX, int maxY, int maxZ) {
+    public boolean createProtectionBlock(Player player, int maxX, int maxY, int maxZ) {
         boolean result = true;
         ItemStack itemInHand = player.getItemInHand();
         if (ProtectionBlock.validateMaterial(itemInHand.getType())) {
@@ -133,8 +125,8 @@ public class ProtectionManager {
                 if (isPB(itemInHand)) {
                     plugin.sendMessage(player, ChatColor.RED + tm.getText("block_already_pb"));
                 } else {
-                    ProtectionBlock pb = generateBlock(itemInHand.getType(),
-                            itemInHand.getData(), player.getName(), maxX, maxY, maxZ);
+                    ProtectionBlock pb = generateBlock(itemInHand.getType(), itemInHand.getData(), player.getName(),
+                            maxX, maxY, maxZ);
                     player.setItemInHand(pb.getItemStack());
                     plugin.sendMessage(player, tm.getText("protection_block_created"));
                 }
@@ -144,25 +136,16 @@ public class ProtectionManager {
             plugin.sendMessage(player, tm.getText("must_be_solid_blocks"));
             result = false;
         }
-
         return result;
     }
 
-    @SuppressWarnings("deprecation")
-    public ProtectionBlock generateBlock(Material material, MaterialData materialData,
-            String ownerName, int maxX, int maxY, int maxZ) {
+    public ProtectionBlock generateBlock(Material material, MaterialData materialData, String ownerName, int maxX,
+                                         int maxY, int maxZ) {
         ProtectionBlock pb = new ProtectionBlock(plugin);
-        ItemStack is;
-        if (materialData != null) {
-            is = new ItemStack(material, 1, (short) 0, materialData.getData());
-        } else {
-            is = new ItemStack(material, 1);
-        }
+        ItemStack is = new ItemStack(material, 1);
         is.setData(materialData);
         ItemMeta dtMeta = is.getItemMeta();
-        dtMeta.setDisplayName(tm.getText("protection_block_name",
-                Integer.toString(maxX),
-                Integer.toString(maxY),
+        dtMeta.setDisplayName(tm.getText("protection_block_name", Integer.toString(maxX), Integer.toString(maxY),
                 Integer.toString(maxZ)));
         List<String> loreText = new ArrayList<>();
         loreText.add(tm.getText("created_by", ownerName));
@@ -184,7 +167,6 @@ public class ProtectionManager {
         } finally {
             _pb_mutex.unlock();
         }
-
         return pb;
     }
 
@@ -192,7 +174,11 @@ public class ProtectionManager {
         Bukkit.getScheduler().runTask(plugin, new Runnable() {
             @Override
             public void run() {
-                e.getPlayer().setItemInHand(pb.getItemStack());
+                if (e.getHand() == EquipmentSlot.HAND) {
+                    e.getPlayer().getInventory().setItemInMainHand(pb.getItemStack());
+                } else if (e.getHand() == EquipmentSlot.OFF_HAND) {
+                    e.getPlayer().getInventory().setItemInOffHand(pb.getItemStack());
+                }
                 e.getBlock().setType(Material.AIR);
                 pb.setLocation(null);
             }
@@ -200,41 +186,52 @@ public class ProtectionManager {
     }
 
     public void placePb(final BlockPlaceEvent e) {
-        e.getPlayer().setItemInHand(air);
-        final List<String> lore = e.getItemInHand().getItemMeta().getLore();
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, new Runnable() {
-            @Override
-            public void run() {
-                String uuidString = lore.get(1).concat("-")
-                        .concat(lore.get(2));
-                ProtectionBlock pb = getPb(UUID.fromString(uuidString));
-                pb.setPlayerUUID(e.getPlayer().getUniqueId());
-                pb.setPlayerName(e.getPlayer().getName());
-                pb.setLocation(e.getBlock().getLocation());
-                if (plugin.getWG().overlapsUnownedRegion(pb.getPcr(),
-                        e.getPlayer())) {
-                    plugin.sendMessage(e.getPlayer(), ChatColor.RED
-                            + tm.getText("overlaps"));
-                    revertPlacedPb(pb, e);
-                } else if (!e.getPlayer().hasPermission("pb.place")) {
-                    plugin.sendMessage(e.getPlayer(), ChatColor.RED
-                            + tm.getText("not_permission_active_pb"));
-                    revertPlacedPb(pb, e);
-                } else if (!e.getPlayer().hasPermission("pb.protection.unlimited")
-                        && playersBlocks.get(e.getPlayer().getUniqueId()) != null) {
-                    int playerBlocks = playersBlocks.get(e.getPlayer().getUniqueId()).size();
-                    if (getMaxProtections(e.getPlayer()) > playerBlocks) {
-                        placePb(pb, e);
-                    } else {
-                        plugin.sendMessage(e.getPlayer(), ChatColor.RED
-                                + tm.getText("over_pb_limit"));
+        if (isProtectedWorld(e.getPlayer().getWorld())) {
+            e.getPlayer().setItemInHand(air);
+            final List<String> lore = e.getItemInHand().getItemMeta().getLore();
+            Bukkit.getScheduler().runTaskAsynchronously(plugin, new Runnable() {
+                @Override
+                public void run() {
+                    String uuidString = lore.get(1).concat("-").concat(lore.get(2));
+                    ProtectionBlock pb = getPb(UUID.fromString(uuidString));
+                    pb.setPlayerUUID(e.getPlayer().getUniqueId());
+                    pb.setPlayerName(e.getPlayer().getName());
+                    pb.setLocation(e.getBlock().getLocation());
+                    if (plugin.getWG().overlapsUnownedRegion(pb.getPcr(), e.getPlayer())) {
+                        plugin.sendMessage(e.getPlayer(), ChatColor.RED + tm.getText("overlaps"));
                         revertPlacedPb(pb, e);
+                    } else if (!e.getPlayer().hasPermission("pb.place")) {
+                        plugin.sendMessage(e.getPlayer(), ChatColor.RED + tm.getText("not_permission_active_pb"));
+                        revertPlacedPb(pb, e);
+                    } else if (!e.getPlayer().hasPermission("pb.protection.unlimited")
+                            && playersBlocks.get(e.getPlayer().getUniqueId()) != null) {
+                        int playerBlocks = playersBlocks.get(e.getPlayer().getUniqueId()).size();
+                        if (getMaxProtections(e.getPlayer()) > playerBlocks) {
+                            placePb(pb, e);
+                        } else {
+                            plugin.sendMessage(e.getPlayer(), ChatColor.RED + tm.getText("over_pb_limit"));
+                            revertPlacedPb(pb, e);
+                        }
+                    } else {
+                        placePb(pb, e);
                     }
-                } else {
-                    placePb(pb, e);
                 }
+            });
+        } else {
+            e.setCancelled(true);
+            plugin.sendMessage(e.getPlayer(), ChatColor.RED + tm.getText("ProtectedWorld"));
+        }
+    }
+
+    public boolean isProtectedWorld(World w) {
+        boolean result = true;
+        List<String> ignoredWorlds = plugin.getConfig().getStringList("ignored.worlds");
+        for (String world : ignoredWorlds) {
+            if (w.getName().equalsIgnoreCase(world)) {
+                result = false;
             }
-        });
+        }
+        return result;
     }
 
     private void placePb(ProtectionBlock pb, BlockPlaceEvent e) {
@@ -243,8 +240,7 @@ public class ProtectionManager {
         try {
             createdBlocks.remove(pb);
             placedBlocks.put(e.getBlock().getLocation(), pb);
-            TreeSet<ProtectionBlock> pbs
-                    = playersBlocks.get(e.getPlayer().getUniqueId());
+            TreeSet<ProtectionBlock> pbs = playersBlocks.get(e.getPlayer().getUniqueId());
             if (pbs == null) {
                 pbs = new TreeSet<>();
             }
@@ -260,43 +256,24 @@ public class ProtectionManager {
         } finally {
             _pb_mutex.unlock();
         }
-        if (pb.hasFence()) {
-            pb.drawFence();
-            pb.setFence(false);
-        }
     }
 
-    @SuppressWarnings("deprecation")
     public void breakPb(final BlockBreakEvent e) {
         e.setExpToDrop(0);
-
         final ProtectionBlock pb = placedBlocks.get(e.getBlock().getLocation());
         Player player = e.getPlayer();
-        if (!pb.getPcr().getOwners().contains(plugin.getWG().wrapPlayer(player))
+        if (!pb.getPcr().getOwners().contains(plugin.getWorldGuardManager().getWorldGuardPlugin().wrapPlayer(player))
                 && !e.getPlayer().hasPermission("pb.break.others")) {
-            plugin.sendMessage(player, ChatColor.RED
-                    + tm.getText("not_owned_by_you"));
-            Bukkit.getScheduler().runTask(plugin, new Runnable() {
-                @Override
-                public void run() {
-                    e.getBlock().setType(pb.getMaterial());
-                    e.getBlock().setData(pb.getItemStack().getData().getData());
-                }
-            });
+            plugin.sendMessage(player, ChatColor.RED + tm.getText("not_owned_by_you"));
+            e.setCancelled(true);
         } else {
-            HashMap<Integer, ItemStack> remaining
-                    = e.getPlayer().getInventory().addItem(pb.getItemStack());
+            HashMap<Integer, ItemStack> remaining = e.getPlayer().getInventory().addItem(pb.getItemStack());
             if (remaining.size() > 0) {
-                plugin.sendMessage(player, ChatColor.RED
-                        + tm.getText("not_inventory_space"));
-                Bukkit.getScheduler().runTask(plugin, new Runnable() {
-                    @Override
-                    public void run() {
-                        e.getBlock().setType(pb.getMaterial());
-                        e.getBlock().setData(pb.getItemStack().getData().getData());
-                    }
-                });
+                plugin.sendMessage(player, ChatColor.RED + tm.getText("not_inventory_space"));
+                e.setCancelled(true);
             } else {
+                e.setCancelled(true);
+                e.getBlock().getLocation().getBlock().setType(Material.AIR);
                 removePb(pb);
             }
         }
@@ -315,15 +292,6 @@ public class ProtectionManager {
             createdBlocks.add(pb);
         } finally {
             _pb_mutex.unlock();
-        }
-    }
-
-    public boolean cancelDrop(Location loc) {
-        ProtectionBlock pb = placedBlocks.get(loc);
-        if (pb == null) {
-            return false;
-        } else {
-            return !pb.isHidden();
         }
     }
 
@@ -346,7 +314,6 @@ public class ProtectionManager {
             }
         }
         return result;
-
     }
 
     public ProtectionBlock getPB(ItemStack is) {
@@ -385,7 +352,6 @@ public class ProtectionManager {
             for (ProtectionBlock oPb : placedBlocks.values()) {
                 if (pb.equals(oPb) || oPb.getWorld() == null
                         || !oPb.getWorld().getUID().equals(pb.getWorld().getUID())) {
-
                     continue;
                 }
                 if (oPb.getMin().getBlockX() <= pb.getLocation().getBlockX()
@@ -416,8 +382,7 @@ public class ProtectionManager {
                         if (pbO.getPlayerUUID().equals(player.getUniqueId())
                                 || player.hasPermission("pb.addmember.others")) {
                             if (pbO.getPcr().contains(player.getLocation().getBlockX(),
-                                    player.getLocation().getBlockY(),
-                                    player.getLocation().getBlockZ())) {
+                                    player.getLocation().getBlockY(), player.getLocation().getBlockZ())) {
                                 pb = pbO;
                                 break;
                             }
@@ -427,15 +392,13 @@ public class ProtectionManager {
                     _pb_mutex.unlock();
                 }
                 if (pb == null) {
-                    plugin.sendMessage(player, ChatColor.RED
-                            + tm.getText("not_in_your_parea"));
+                    plugin.sendMessage(player, ChatColor.RED + tm.getText("not_in_your_parea"));
                 } else {
                     Bukkit.getScheduler().runTask(plugin, new Runnable() {
                         @Override
                         public void run() {
                             plugin.getWG().addMemberPlayer(pb.getPcr(), playerName);
-                            plugin.sendMessage(player,
-                                    tm.getText("player_member_added", playerName));
+                            plugin.sendMessage(player, tm.getText("player_member_added", playerName));
                         }
                     });
                 }
@@ -455,8 +418,7 @@ public class ProtectionManager {
                         if (pbO.getPlayerUUID().equals(player.getUniqueId())
                                 || player.hasPermission("pb.addmember.others")) {
                             if (pbO.getPcr().contains(player.getLocation().getBlockX(),
-                                    player.getLocation().getBlockY(),
-                                    player.getLocation().getBlockZ())) {
+                                    player.getLocation().getBlockY(), player.getLocation().getBlockZ())) {
                                 pb = pbO;
                                 break;
                             }
@@ -466,18 +428,15 @@ public class ProtectionManager {
                     _pb_mutex.unlock();
                 }
                 if (pb == null) {
-                    plugin.sendMessage(player, ChatColor.RED
-                            + tm.getText("not_in_your_parea"));
+                    plugin.sendMessage(player, ChatColor.RED + tm.getText("not_in_your_parea"));
                 } else {
                     Bukkit.getScheduler().runTask(plugin, new Runnable() {
                         @Override
                         public void run() {
                             if (plugin.getWG().delMemberPlayer(pb.getPcr(), playerName)) {
-                                plugin.sendMessage(player,
-                                        tm.getText("player_member_removed", playerName));
+                                plugin.sendMessage(player, tm.getText("player_member_removed", playerName));
                             } else {
-                                plugin.sendMessage(player,
-                                        tm.getText("player_member_not_a_member", playerName));
+                                plugin.sendMessage(player, tm.getText("player_member_not_a_member", playerName));
                             }
                         }
                     });
@@ -505,107 +464,6 @@ public class ProtectionManager {
         return this.placedBlocks.keySet();
     }
 
-    public boolean isHidden(Location loc) {
-        boolean result = true;
-        ProtectionBlock pb = placedBlocks.get(loc);
-        if (pb != null) {
-            result = pb.isHidden();
-        }
-        return result;
-    }
-
-    public void hide(final Player player) {
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, new Runnable() {
-            ProtectionBlock pb = null;
-
-            @Override
-            public void run() {
-                _pb_mutex.lock();
-                try {
-                    for (ProtectionBlock pbO : placedBlocks.values()) {
-                        if (pbO.getPlayerUUID().equals(player.getUniqueId())
-                                || player.hasPermission("pb.hide.others")) {
-                            if (pbO.getPcr().contains(player.getLocation().getBlockX(),
-                                    player.getLocation().getBlockY(),
-                                    player.getLocation().getBlockZ())) {
-                                pb = pbO;
-                                break;
-                            }
-                        }
-                    }
-                } finally {
-                    _pb_mutex.unlock();
-                }
-                if (pb == null) {
-                    plugin.sendMessage(player, ChatColor.RED
-                            + tm.getText("not_in_your_parea"));
-                } else {
-                    Bukkit.getScheduler().runTask(plugin, new Runnable() {
-                        @Override
-                        public void run() {
-                            if (pb.isHidden()) {
-                                plugin.sendMessage(player, ChatColor.RED
-                                        + tm.getText("pb_is_already_hidden"));
-                            } else {
-                                pb.setHiden(true);
-                                pb.getLocation().getBlock().setType(Material.AIR);
-                            }
-                        }
-                    });
-                }
-            }
-        });
-    }
-
-    @SuppressWarnings("deprecation")
-    public void unhide(final Player player, final boolean force) {
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, new Runnable() {
-            ProtectionBlock pb = null;
-
-            @Override
-            public void run() {
-                _pb_mutex.lock();
-                try {
-                    for (ProtectionBlock pbO : placedBlocks.values()) {
-                        if (pbO.getPlayerUUID().equals(player.getUniqueId())
-                                || player.hasPermission("pb.hide.others")) {
-                            if (pbO.getPcr().contains(player.getLocation().getBlockX(),
-                                    player.getLocation().getBlockY(),
-                                    player.getLocation().getBlockZ())) {
-                                pb = pbO;
-                                break;
-                            }
-                        }
-                    }
-                } finally {
-                    _pb_mutex.unlock();
-                }
-                if (pb == null) {
-                    plugin.sendMessage(player, ChatColor.RED
-                            + tm.getText("not_in_your_parea"));
-                } else {
-                    Bukkit.getScheduler().runTask(plugin, new Runnable() {
-                        @Override
-                        public void run() {
-                            if (!pb.isHidden() && !force) {
-                                plugin.sendMessage(player, ChatColor.RED
-                                        + tm.getText("pb_is_already_visible"));
-                                if (player.hasPermission("pb.unhide.force")) {
-                                    plugin.sendMessage(player,
-                                            tm.getText("use_force_modifier"));
-                                }
-                            } else {
-                                pb.setHiden(false);
-                                pb.getLocation().getBlock().setTypeIdAndData(pb.getMaterial().getId(),
-                                        pb.getItemStack().getData().getData(), false);
-                            }
-                        }
-                    });
-                }
-            }
-        });
-    }
-
     public void showInfo(final Player player) {
         Bukkit.getScheduler().runTaskAsynchronously(plugin, new Runnable() {
             ProtectionBlock pb = null;
@@ -618,8 +476,7 @@ public class ProtectionManager {
                         if (pbO.getPlayerUUID().equals(player.getUniqueId())
                                 || player.hasPermission("pb.info.others")) {
                             if (pbO.getPcr().contains(player.getLocation().getBlockX(),
-                                    player.getLocation().getBlockY(),
-                                    player.getLocation().getBlockZ())) {
+                                    player.getLocation().getBlockY(), player.getLocation().getBlockZ())) {
                                 pb = pbO;
                                 break;
                             }
@@ -629,13 +486,12 @@ public class ProtectionManager {
                     _pb_mutex.unlock();
                 }
                 if (pb == null) {
-                    plugin.sendMessage(player, ChatColor.RED
-                            + tm.getText("not_in_your_parea"));
+                    plugin.sendMessage(player, ChatColor.RED + tm.getText("not_in_your_parea"));
                 } else {
                     Bukkit.getScheduler().runTask(plugin, new Runnable() {
                         @Override
                         public void run() {
-                            plugin.sendMessage(player, pb.getInfo());
+                            plugin.sendMessage(player, pb.getInfo(player.getWorld()));
                         }
                     });
                 }
@@ -643,11 +499,16 @@ public class ProtectionManager {
         });
     }
 
-    public boolean fenceCanReplace(Material material) {
-        return fenceReplaces.contains(material);
-    }
-
+    /**
+     * Guarda el estado de los bloques de protección de forma atómica.
+     * Escribe primero en un fichero temporal y luego lo renombra al fichero
+     * definitivo, evitando que un crash deje pb.yml vacío o corrupto.
+     */
     public void save() {
+        if (!cargado) {
+            plugin.alert("pb.yml no se guarda: las protecciones no llegaron a cargarse y se perderian.");
+            return;
+        }
         YamlConfiguration yc = new YamlConfiguration();
         _pb_mutex.lock();
         try {
@@ -657,40 +518,33 @@ public class ProtectionManager {
             for (ProtectionBlock pb : placedBlocks.values()) {
                 yc.set("placed." + pb.getRegionName(), pb.getConfigurationSection());
             }
+            for (java.util.Map.Entry<String, ConfigurationSection> e : sinCargar.entrySet()) {
+                yc.set(e.getKey(), e.getValue());
+            }
         } finally {
             _pb_mutex.unlock();
         }
         try {
-            yc.save(pbFile);
+            // Escritura atómica: escribir en .tmp y luego renombrar.
+            // Si el servidor crashea durante el guardado, pb.yml original queda intacto.
+            File tmpFile = new File(pbFile.getParentFile(), "pb.yml.tmp");
+            yc.save(tmpFile);
+            java.nio.file.Files.move(tmpFile.toPath(), pbFile.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException ex) {
             plugin.alert(tm.getText("error_saving", ex.getMessage()));
         }
     }
 
     public void load() {
-
         permissions.clear();
-        fenceReplaces.clear();
-        ConfigurationSection cs = plugin.getConfig()
-                .getConfigurationSection("protection-multiple");
+        ConfigurationSection cs = plugin.getConfig().getConfigurationSection("protection-multiple");
         if (cs != null) {
             for (String key : cs.getKeys(false)) {
                 permissions.put("pb.protection.multiple." + key, cs.getInt(key));
             }
 
-            for (String materialName : plugin.getConfig()
-                    .getStringList("flags.fence.replace-materials")) {
-                Material mat = Material.getMaterial(materialName);
-                if (mat == null) {
-                    plugin.alert(tm.getText("fence_flag_invalid_material", materialName));
-                } else {
-                    fenceReplaces.add(mat);
-                }
-            }
-
             configurableFlags.clear();
-            for (String defaultFlagName : plugin.getConfig()
-                    .getStringList("player.configurable-flags")) {
+            for (String defaultFlagName : plugin.getConfig().getStringList("player.configurable-flags")) {
                 configurableFlags.add(defaultFlagName.toLowerCase());
             }
 
@@ -705,9 +559,10 @@ public class ProtectionManager {
                         createdBlocks.clear();
                         placedBlocks.clear();
                         playersBlocks.clear();
+                        sinCargar.clear();
                         if (yc.contains("created")) {
-                            for (String uuidString : yc.getConfigurationSection("created")
-                                    .getKeys(false)) {
+                            for (String uuidString : yc.getConfigurationSection("created").getKeys(false)) {
+                                try {
                                 ProtectionBlock pb = new ProtectionBlock(plugin);
                                 pb.load(yc.getConfigurationSection("created." + uuidString));
                                 materialsCache.add(pb.getMaterial());
@@ -722,14 +577,20 @@ public class ProtectionManager {
                                     playersBlocks.remove(pb.getPlayerUUID());
                                     playersBlocks.put(pb.getPlayerUUID(), playerPbs);
                                 }
+                                } catch (RuntimeException ex) {
+                                    apartar("created." + uuidString, yc, ex);
+                                }
                             }
                         }
                         if (yc.contains("placed")) {
-                            for (String pbLocationString : yc.getConfigurationSection("placed")
-                                    .getKeys(false)) {
+                            for (String pbLocationString : yc.getConfigurationSection("placed").getKeys(false)) {
+                                try {
                                 ProtectionBlock pb = new ProtectionBlock(plugin);
                                 pb.setPcrId(pbLocationString);
                                 pb.load(yc.getConfigurationSection("placed." + pbLocationString));
+                                if (pb.getLocation() == null || pb.getPcr() == null || pb.getPlayerUUID() == null) {
+                                    throw new IllegalStateException("su mundo no esta cargado o le falta el propietario");
+                                }
                                 materialsCache.add(pb.getMaterial());
                                 uuidsCache.put(pb.getUuid(), pb);
                                 placedBlocks.put(pb.getLocation(), pb);
@@ -740,18 +601,49 @@ public class ProtectionManager {
                                 playerPbs.add(pb);
                                 playersBlocks.remove(pb.getPlayerUUID());
                                 playersBlocks.put(pb.getPlayerUUID(), playerPbs);
-
+                                } catch (RuntimeException ex) {
+                                    apartar("placed." + pbLocationString, yc, ex);
+                                }
                             }
                         }
-
                     } finally {
                         _pb_mutex.unlock();
                     }
-
+                    copiaDiaria();
+                    cargado = true;
+                    plugin.sendMessage(plugin.getConsole(), "Protecciones: " + placedBlocks.size() + " puestas, " + createdBlocks.size() + " sin poner, " + sinCargar.size() + " apartadas.");
                 } catch (IOException | InvalidConfigurationException ex) {
                     plugin.alert(tm.getText("error_loading", ex.getMessage()));
                 }
+            } else {
+                cargado = true; // servidor nuevo: aun no hay fichero
             }
+        }
+    }
+
+    private void apartar(String ruta, YamlConfiguration yc, RuntimeException ex) {
+        sinCargar.put(ruta, yc.getConfigurationSection(ruta));
+        plugin.alert("Piedra apartada (se conserva en pb.yml): " + ruta + " - " + ex.getMessage());
+    }
+
+    /** Una copia por dia de arranque en copias/, solo si el fichero tiene algo. Se guardan las 14 ultimas. */
+    private void copiaDiaria() {
+        try {
+            if (pbFile.length() < 10) {
+                return;
+            }
+            File dir = new File(plugin.getDataFolder(), "copias");
+            dir.mkdirs();
+            java.nio.file.Files.copy(pbFile.toPath(), new File(dir, "pb-" + java.time.LocalDate.now() + ".yml").toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            File[] viejas = dir.listFiles((d, n) -> n.matches("pb-\\d{4}-\\d{2}-\\d{2}\\.yml"));
+            if (viejas != null) {
+                java.util.Arrays.sort(viejas);
+                for (int i = 0; i < viejas.length - 14; i++) {
+                    viejas[i].delete();
+                }
+            }
+        } catch (IOException ex) {
+            plugin.alert("No puedo copiar pb.yml: " + ex.getMessage());
         }
     }
 
@@ -771,8 +663,7 @@ public class ProtectionManager {
                         if (pbO.getPlayerUUID().equals(player.getUniqueId())
                                 || player.hasPermission("pb.pb.modifyflags.others")) {
                             if (pbO.getPcr().contains(player.getLocation().getBlockX(),
-                                    player.getLocation().getBlockY(),
-                                    player.getLocation().getBlockZ())) {
+                                    player.getLocation().getBlockY(), player.getLocation().getBlockZ())) {
                                 pb = pbO;
                                 break;
                             }
@@ -782,14 +673,13 @@ public class ProtectionManager {
                     _pb_mutex.unlock();
                 }
                 if (pb == null) {
-                    plugin.sendMessage(player, ChatColor.RED
-                            + tm.getText("not_in_your_parea"));
+                    plugin.sendMessage(player, ChatColor.RED + tm.getText("not_in_your_parea"));
                 } else {
                     Bukkit.getScheduler().runTask(plugin, new Runnable() {
                         @Override
                         public void run() {
                             plugin.getWG().setFlag(pb.getPcr(), pb.getWorld(),
-                                    DefaultFlag.fuzzyMatchFlag(flagName), value);
+                                    Flags.fuzzyMatchFlag(plugin.getWorldGuardManager().getWorldGuard().getFlagRegistry(), flagName), value);
                         }
                     });
                 }
@@ -819,28 +709,20 @@ public class ProtectionManager {
         return playersBlocks;
     }
 
-    @SuppressWarnings("deprecation")
     public void removeAllPS(final CommandSender cs, final String playerName) {
         Bukkit.getScheduler().runTaskAsynchronously(plugin, new Runnable() {
-            ProtectionBlock pb = null;
-
             @Override
             public void run() {
-
                 OfflinePlayer player = Bukkit.getOfflinePlayer(playerName);
                 if (player == null) {
-                    plugin.sendMessage(cs, ChatColor.RED
-                            + tm.getText("never_played", playerName));
+                    plugin.sendMessage(cs, ChatColor.RED + tm.getText("never_played", playerName));
                 } else {
                     if (getPbs(player) != null) {
-                    plugin.sendMessage(cs, 
-                            tm.getText("removing_pbs", playerName));
-                        
+                        plugin.sendMessage(cs, tm.getText("removing_pbs", playerName));
                         TreeSet<ProtectionBlock> pbs = new TreeSet<>();
                         pbs.addAll(getPbs(player));
                         if (pbs.isEmpty()) {
-                            plugin.sendMessage(cs, ChatColor.RED
-                                    + tm.getText("has_no_pbs", playerName));
+                            plugin.sendMessage(cs, ChatColor.RED + tm.getText("has_no_pbs", playerName));
                         } else {
                             for (ProtectionBlock pbL : pbs) {
                                 removePb(pbL);
@@ -848,14 +730,12 @@ public class ProtectionManager {
                                     pbL.removeRegion();
                                 }
                             }
-                            plugin.sendMessage(cs, tm.getText("player_pbs_deleted",
-                                    pbs.size() + "", playerName));
+                            plugin.sendMessage(cs, tm.getText("player_pbs_deleted", pbs.size() + "", playerName));
                         }
                     }
                 }
             }
         });
-
     }
 
     public TreeSet<ProtectionBlock> getPbs(Player player) {

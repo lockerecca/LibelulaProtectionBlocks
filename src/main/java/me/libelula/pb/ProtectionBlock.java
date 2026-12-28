@@ -1,7 +1,7 @@
 /*
  *            This file is part of  LibelulaProtectionBlocks.
  *
- *   LibelulaProtectionBlocks is free software: you can redistribute it and/or 
+ *   LibelulaProtectionBlocks is free software: you can redistribute it and/or
  *  modify it under the terms of the GNU General Public License as published by
  *  the Free Software Foundation, either version 3 of the License, or
  *  (at your option) any later version.
@@ -12,17 +12,22 @@
  *  GNU General Public License for more details.
  *
  *  You should have received a copy of the GNU General Public License
- *  along with  LibelulaProtectionBlocks. 
+ *  along with  LibelulaProtectionBlocks.
  *  If not, see <http://www.gnu.org/licenses/>.
- * 
+ *
  */
 package me.libelula.pb;
 
-import com.sk89q.worldedit.BlockVector;
+import com.sk89q.worldedit.math.BlockVector3;
+import com.sk89q.worldguard.protection.flags.Flag;
 import com.sk89q.worldguard.protection.regions.ProtectedCuboidRegion;
+
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Location;
@@ -35,14 +40,11 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 
 /**
- *
  * @author Diego D'Onofrio <ddonofrio@member.fsf.org>
  */
 public class ProtectionBlock implements Comparable<ProtectionBlock> {
 
-    private final Main plugin;
-    private boolean hidden;
-    private boolean fence;
+    private final LibelulaProtectionBlocks plugin;
     private Location location;
     private UUID uuid;
     private ItemStack is;
@@ -50,8 +52,8 @@ public class ProtectionBlock implements Comparable<ProtectionBlock> {
     private int sizeX;
     private int sizeY;
     private int sizeZ;
-    private BlockVector min;
-    private BlockVector max;
+    private BlockVector3 min;
+    private BlockVector3 max;
     private String playerName;
     private List<String> loreText;
     private String name;
@@ -61,31 +63,15 @@ public class ProtectionBlock implements Comparable<ProtectionBlock> {
 
     private final TextManager tm;
 
-    public ProtectionBlock(Main plugin) {
+    public ProtectionBlock(LibelulaProtectionBlocks plugin) {
         this.plugin = plugin;
         uuid = UUID.randomUUID();
-        tm = plugin.tm;
+        tm = plugin.getTextManager();
     }
 
     @Override
     public int compareTo(ProtectionBlock o) {
         return o.getUuid().compareTo(uuid);
-    }
-
-    public void setFence(boolean active) {
-        if (!active) {
-            if (loreText.remove("+FENCE")) {
-                setLoreText(loreText);
-            }
-        } else {
-            loreText.add("+FENCE");
-            setLoreText(loreText);
-        }
-        fence = active;
-    }
-
-    public void setHiden(boolean hide) {
-        this.hidden = hide;
     }
 
     public void setLocation(Location location) {
@@ -108,6 +94,7 @@ public class ProtectionBlock implements Comparable<ProtectionBlock> {
         return location;
     }
 
+    @SuppressWarnings("unused")
     public void setPcr(ProtectedCuboidRegion pcr) {
         this.pcr = pcr;
     }
@@ -152,14 +139,17 @@ public class ProtectionBlock implements Comparable<ProtectionBlock> {
         this.sizeZ = sizeZ;
     }
 
+    @SuppressWarnings("unused")
     public int getSizeX() {
         return sizeX;
     }
 
+    @SuppressWarnings("unused")
     public int getSizeY() {
         return sizeY;
     }
 
+    @SuppressWarnings("unused")
     public int getSizeZ() {
         return sizeZ;
     }
@@ -171,14 +161,13 @@ public class ProtectionBlock implements Comparable<ProtectionBlock> {
         int maxX = location.getBlockX() + ((sizeX - 1) / 2);
         int maxY = location.getBlockY() + ((sizeY - 1) / 2);
         int maxZ = location.getBlockZ() + ((sizeZ - 1) / 2);
-        if (minY < 0) {
-            minY = 0;
+        // limites reales de cada mundo (-64 a 319 en el normal, 0 a 255 en nether y end)
+        if (location.getWorld() != null) {
+            minY = Math.max(minY, location.getWorld().getMinHeight());
+            maxY = Math.min(maxY, location.getWorld().getMaxHeight() - 1);
         }
-        if (maxY > 255) {
-            maxY = 255;
-        }
-        this.min = new BlockVector(minX, minY, minZ);
-        this.max = new BlockVector(maxX, maxY, maxZ);
+        this.min = BlockVector3.at(minX, minY, minZ);
+        this.max = BlockVector3.at(maxX, maxY, maxZ);
 
     }
 
@@ -189,18 +178,16 @@ public class ProtectionBlock implements Comparable<ProtectionBlock> {
         } else if (pcrId != null) {
             result = pcrId;
         } else {
-            result = "lpb-" + location.getBlockX() + "x"
-                    + location.getBlockY() + "y"
-                    + location.getBlockZ() + "z";
+            result = "lpb-" + location.getBlockX() + "x" + location.getBlockY() + "y" + location.getBlockZ() + "z";
         }
         return result;
     }
 
-    public BlockVector getMin() {
+    public BlockVector3 getMin() {
         return min;
     }
 
-    public BlockVector getMax() {
+    public BlockVector3 getMax() {
         return max;
     }
 
@@ -212,6 +199,7 @@ public class ProtectionBlock implements Comparable<ProtectionBlock> {
         this.playerName = playerName;
     }
 
+    @SuppressWarnings("unused")
     public List<String> getLoreText() {
         return loreText;
     }
@@ -220,11 +208,14 @@ public class ProtectionBlock implements Comparable<ProtectionBlock> {
         this.loreText = loreText;
         if (is != null) {
             ItemMeta dtMeta = is.getItemMeta();
-            dtMeta.setLore(loreText);
-            is.setItemMeta(dtMeta);
+            if(dtMeta != null) {
+                dtMeta.setLore(loreText);
+                is.setItemMeta(dtMeta);
+            }
         }
     }
 
+    @SuppressWarnings("unused")
     public String getName() {
         return name;
     }
@@ -245,143 +236,108 @@ public class ProtectionBlock implements Comparable<ProtectionBlock> {
         return world;
     }
 
-    public boolean isHidden() {
-        return hidden;
-    }
-
-    public List<String> getInfo() {
+    public List<String> getInfo(World w) {
         List<String> result = new ArrayList<>();
         if (location != null) {
             result.add(tm.getText("pb_info_header"));
             result.add(tm.getText("pb_info_name", name));
             result.add(tm.getText("pb_info_creator_text", loreText.get(0)));
             result.add(tm.getText("region_info_header", loreText.get(0)));
-            result.add(tm.getText("region_info_title", getRegionName(),
-                    "" + pcr.getPriority()));
-            result.add(tm.getText("region_info_flags", pcr.getFlags().toString()));
+            result.add(tm.getText("region_info_title", getRegionName()));
+
+            result.add(tm.getText("region_info_flags", StringFromMap(pcr.getFlags())));
+
             if (!pcr.getOwners().getPlayerDomain().getPlayers().isEmpty()) {
-                result.add(tm.getText("region_info_owners",
-                        pcr.getOwners().getPlayers()));
+                result.add(tm.getText("region_info_owners", PlayersFromList(pcr.getOwners().getPlayers())));
             } else {
-                result.add(tm.getText("region_info_owners",
-                        ChatColor.ITALIC + tm.getText("no_players")));
+                result.add(tm.getText("region_info_owners", ChatColor.ITALIC + tm.getText("no_players")));
             }
             if (!pcr.getMembers().getPlayers().isEmpty()) {
-                result.add(tm.getText("region_info_members",
-                        pcr.getMembers().getPlayers()));
+                result.add(tm.getText("region_info_members", PlayersFromList(pcr.getMembers().getPlayers())));
             } else {
-                result.add(tm.getText("region_info_members",
-                        ChatColor.ITALIC + tm.getText("no_players")));
+                result.add(tm.getText("region_info_members", ChatColor.ITALIC + tm.getText("no_players")));
             }
-            result.add(tm.getText("region_info_bounds",
-                    min.getBlockX(), min.getBlockY(), min.getBlockZ(),
-                    max.getBlockX(), max.getBlockY(), max.getBlockZ()
-            ));
+            result.add(tm.getText("region_info_bounds", min.getBlockX(), min.getBlockY(), min.getBlockZ(),
+                    max.getBlockX(), max.getBlockY(), max.getBlockZ()));
+        }
+        plugin.getParticleManager().ShowParticlesonEdges(min, max, w);
+        return result;
+    }
+
+    private String StringFromMap(Map<Flag<?>, Object> map) {
+        String result = "";
+        int i = 1;
+        for (Flag f : map.keySet()) {
+            result = result + ChatColor.GOLD + f.getName() + ": " + ChatColor.YELLOW + map.get(f).toString();
+            if (i < map.size())
+                result = result + ChatColor.WHITE + ", ";
+            i++;
         }
         return result;
     }
 
-    public void drawFence() {
-        int tic = 0;
-        for (int X = min.getBlockX(); X <= max.getBlockX(); X++) {
-            for (int Z = min.getBlockZ(); Z <= max.getBlockZ(); Z++) {
-                if (X == min.getBlockX() || X == max.getBlockX()
-                        || Z == min.getBlockZ() || Z == max.getBlockZ()) {
-                    final Location loc = new Location(world, X, location.getBlockY(), Z);
-                    final Location locMax = new Location(world, X, location.getBlockY() + 1, Z);
-                    tic++;
-                    Bukkit.getScheduler().runTaskLater(plugin, new Runnable() {
-                        @Override
-                        public void run() {
-                            if (plugin.pm.fenceCanReplace(loc.getBlock().getType())) {
-                                loc.getBlock().setType(Material.FENCE);
-                            } else if (plugin.pm.fenceCanReplace(
-                                    locMax.getBlock().getType())) {
-                                locMax.getBlock().setType(Material.FENCE);
-                            }
-                        }
-                    }, tic);
+    private String PlayersFromList(Set<String> set) {
+        String result = "";
+        int i = 0;
+        for (String p : set) {
+            result = result + ChatColor.GOLD + p;
 
-                }
-            }
+            if (i != 0 && i < set.size() - 1)
+                result = result + ChatColor.WHITE + ", ";
+            i++;
         }
-    }
 
-    public boolean hasFence() {
-        return fence;
+        return result;
     }
 
     public static boolean validateMaterial(Material mat) {
-        return !(!mat.isBlock() || !mat.isSolid()
-                || mat.hasGravity() || mat.isEdible()
-                || mat == Material.AIR
-                || mat == Material.DIRT
-                || mat == Material.GRASS
-                || mat == Material.ICE
-                || mat == Material.SNOW_BLOCK
-                || mat == Material.CACTUS
-                || mat == Material.PISTON_BASE
-                || mat == Material.PISTON_EXTENSION
-                || mat == Material.PISTON_MOVING_PIECE
-                || mat == Material.FURNACE
-                || mat == Material.MYCEL
-                || mat == Material.LEAVES
-                || mat == Material.LEAVES_2
-                || mat == Material.IRON_PLATE
-                || mat == Material.GOLD_PLATE
-                || mat == Material.SPONGE
-                || mat == Material.TNT);
+        //Material has to be a block, has to be solid, shall not have gravitiy and should not be edible.
+        return !(!mat.isBlock() || !mat.isSolid() || mat.hasGravity() || mat.isEdible() || mat.isAir()
+                || mat == Material.DIRT || mat == Material.GRASS_BLOCK || mat == Material.ICE || mat == Material.SNOW_BLOCK
+                || mat == Material.CACTUS || mat.name().contains("PISTON")
+                || mat == Material.FURNACE || mat == Material.MYCELIUM || mat.name().contains("LEAVES")
+                || mat == Material.SPRUCE_LEAVES
+                || mat == Material.HEAVY_WEIGHTED_PRESSURE_PLATE || mat == Material.LIGHT_WEIGHTED_PRESSURE_PLATE
+                || mat == Material.SPONGE || mat == Material.TNT);
     }
 
-    @SuppressWarnings("deprecation")
     public ConfigurationSection getConfigurationSection() {
-        ConfigurationSection result
-                = new YamlConfiguration().createSection(uuid.toString());
+        ConfigurationSection result = new YamlConfiguration().createSection(uuid.toString());
         result.set("name", name);
-        result.set("hidden", hidden);
-        result.set("fence", fence);
         if (location != null) {
             result.set("placed", YamlUtils.getSection(location));
+            if (min != null) {
+                result.set("bounds.min", YamlUtils.getSection(min));
+            }
+            if (max != null) {
+                result.set("bounds.max", YamlUtils.getSection(max));
+            }
         }
 
         if (uuid != null) {
             result.set("uuid", uuid.toString());
         }
         if (is != null) {
-            result.set("item.material", is.getType().name());
-            result.set("item.data", is.getData().getData());
+            result.set("item.material", is.getType().toString());
             if (loreText != null) {
                 result.set("item.lore", loreText);
             }
         }
-
         if (playerUUID != null) {
             result.set("owner.uuid", playerUUID.toString());
         }
-
         if (playerName != null) {
             result.set("owner.name", playerName);
         }
-
         result.set("size.X", sizeX);
         result.set("size.Y", sizeY);
         result.set("size.Z", sizeZ);
 
-        if (min != null) {
-            result.set("bounds.min", YamlUtils.getSection(min));
-        }
-
-        if (max != null) {
-            result.set("bounds.max", YamlUtils.getSection(max));
-        }
         return result;
     }
 
-    @SuppressWarnings("deprecation")
     public void load(ConfigurationSection cs) {
         name = cs.getString("name");
-        hidden = cs.getBoolean("hidden");
-        fence = cs.getBoolean("fence");
         String uuidString = cs.getString("uuid");
         String ownerUuidString = cs.getString("owner.uuid");
         if (ownerUuidString != null) {
@@ -397,16 +353,16 @@ public class ProtectionBlock implements Comparable<ProtectionBlock> {
             uuid = UUID.fromString(uuidString);
         }
         if (cs.contains("placed")) {
-            setLocation(YamlUtils.getLocation(cs.getConfigurationSection("placed"),
-                    plugin.getServer()));
+            setLocation(YamlUtils.getLocation(cs.getConfigurationSection("placed"), plugin.getServer()));
         }
         Material mat = Material.getMaterial(cs.getString("item.material"));
         if (mat != null) {
-            ItemStack isAux = new ItemStack(mat, 1, (short) 0,
-                    (byte) cs.getInt("item.data"));
+            ItemStack isAux = new ItemStack(mat, 1);
             this.is = isAux;
             setLoreText(cs.getStringList("item.lore"));
-            is.getItemMeta().setDisplayName("name");
+            ItemMeta itemMeta = is.getItemMeta();
+            itemMeta.setDisplayName(name);
+            is.setItemMeta(itemMeta);
         }
     }
 
@@ -415,7 +371,7 @@ public class ProtectionBlock implements Comparable<ProtectionBlock> {
     }
 
     public void removeRegion() {
-        if (!hidden && location != null) {
+        if (location != null) {
             Bukkit.getScheduler().runTask(plugin, new Runnable() {
                 @Override
                 public void run() {

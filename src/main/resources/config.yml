@@ -99,15 +99,6 @@ protection-multiple:
   vip: 5
   staff: 10
   
-# Special flags
-# Here are configured the special flags which affects protection blocks.
-# The default configuration tells the plugin which materials will be replaced 
-# for automatic fences when a +FENCE protection block is placed:
-flags:
-  fence:
-    replace-materials: [AIR, LONG_GRASS, FENCE, DOUBLE_PLANT, 
-        YELLOW_FLOWER, RED_ROSE, RED_MUSHROOM, BROWN_MUSHROOM]
-    
 # Shop configuration
 # The configuration for creating shops. 
 shop:
